@@ -63,6 +63,26 @@
     let timer;
     let lastActive = false;
 
+    const isStaticHosting = location.hostname.endsWith('github.io');
+
+    async function getWebsiteStatus(url) {
+      if (!isStaticHosting) {
+        const response = await fetch(`/api/status?url=${encodeURIComponent(url)}`, { cache: 'no-store' });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'The check failed.');
+        return result;
+      }
+
+      // Static hosts cannot bypass CORS or read cross-origin HTTP codes. An opaque
+      // no-cors response still confirms that the browser reached the remote server.
+      const normalizedUrl = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+      if (!normalizedUrl.startsWith('https://')) {
+        throw new Error('GitHub Pages can only check HTTPS websites.');
+      }
+      await fetch(normalizedUrl, { mode: 'no-cors', cache: 'no-store' });
+      return { active: true, statusCode: null, url: normalizedUrl, limited: true };
+    }
+
     async function enableNotifications() {
       if ('Notification' in window && Notification.permission === 'default') {
         await Notification.requestPermission();
@@ -78,13 +98,11 @@
       details.textContent = urlInput.value;
 
       try {
-        const response = await fetch(`/api/status?url=${encodeURIComponent(urlInput.value)}`, { cache: 'no-store' });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || 'The check failed.');
+        const result = await getWebsiteStatus(urlInput.value);
 
         statusBox.dataset.state = result.active ? 'active' : 'inactive';
         statusText.textContent = result.active ? 'Website is active' : 'Website is unavailable';
-        details.textContent = `${result.url}${result.statusCode ? ` — HTTP ${result.statusCode}` : ''} — checked ${new Date().toLocaleTimeString()}`;
+        details.textContent = `${result.url}${result.statusCode ? ` — HTTP ${result.statusCode}` : ''}${result.limited ? ' — reachability check' : ''} — checked ${new Date().toLocaleTimeString()}`;
 
         if (result.active && !lastActive && 'Notification' in window && Notification.permission === 'granted') {
           new Notification('Website is active', { body: `${result.url} is available now.` });
