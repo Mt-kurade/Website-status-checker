@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Website Status Checker</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #0b1020; color: #eef2ff; }
+    main { width: min(620px, 100%); padding: 32px; border: 1px solid #29324d; border-radius: 20px; background: #141b2d; box-shadow: 0 24px 70px #0007; }
+    h1 { margin: 0 0 8px; font-size: clamp(1.7rem, 5vw, 2.5rem); }
+    .intro { margin: 0 0 26px; color: #aeb9d6; line-height: 1.5; }
+    label { display: block; margin-bottom: 8px; font-weight: 700; }
+    .row { display: flex; gap: 10px; }
+    input { min-width: 0; flex: 1; padding: 13px 14px; color: inherit; background: #090e1c; border: 1px solid #37415e; border-radius: 10px; font-size: 1rem; }
+    button { padding: 13px 18px; border: 0; border-radius: 10px; background: #7c5cff; color: white; font: inherit; font-weight: 800; cursor: pointer; }
+    button:hover { background: #9278ff; }
+    button:disabled { cursor: wait; opacity: .65; }
+    .options { display: flex; align-items: center; gap: 9px; margin: 18px 0; color: #c3cbe1; }
+    .options input { flex: 0; width: 18px; height: 18px; }
+    #status { padding: 20px; border: 1px solid #303a56; border-radius: 14px; background: #0b1121; }
+    #status[data-state="active"] { border-color: #32d583; background: #0d2a24; }
+    #status[data-state="inactive"] { border-color: #f97066; background: #2d171c; }
+    .status-line { display: flex; align-items: center; gap: 10px; font-size: 1.2rem; font-weight: 800; }
+    .dot { width: 12px; height: 12px; border-radius: 50%; background: #8390ad; }
+    [data-state="active"] .dot { background: #32d583; box-shadow: 0 0 14px #32d583; }
+    [data-state="inactive"] .dot { background: #f97066; }
+    #details { margin: 8px 0 0 22px; color: #aeb9d6; overflow-wrap: anywhere; }
+    .hint { margin: 16px 0 0; color: #8490ad; font-size: .88rem; }
+    @media (max-width: 520px) { main { padding: 23px; } .row { flex-direction: column; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Website Status Checker</h1>
+    <p class="intro">Check Études en France or enter any public website. Leave this page open to keep monitoring it.</p>
+
+    <form id="checker">
+      <label for="url">Website address</label>
+      <div class="row">
+        <input id="url" type="text" value="https://pastel.diplomatie.gouv.fr/etudes-en-france/" placeholder="example.com" required>
+        <button id="check" type="submit">Check now</button>
+      </div>
+      <label class="options"><input id="monitor" type="checkbox" checked> Check automatically every 30 seconds</label>
+    </form>
+
+    <section id="status" data-state="waiting" aria-live="polite">
+      <div class="status-line"><span class="dot"></span><span id="statusText">Ready to check</span></div>
+      <p id="details">Click “Check now” to begin.</p>
+    </section>
+    <p class="hint">Your browser will ask permission before this page can send computer notifications.</p>
+  </main>
+
+  <script>
+    const form = document.querySelector('#checker');
+    const urlInput = document.querySelector('#url');
+    const button = document.querySelector('#check');
+    const monitor = document.querySelector('#monitor');
+    const statusBox = document.querySelector('#status');
+    const statusText = document.querySelector('#statusText');
+    const details = document.querySelector('#details');
+    let timer;
+    let lastActive = false;
+
+    async function enableNotifications() {
+      if ('Notification' in window && Notification.permission === 'default') {
+        await Notification.requestPermission();
+      }
+    }
+
+    async function checkWebsite({ userStarted = false } = {}) {
+      if (userStarted) await enableNotifications();
+      clearTimeout(timer);
+      button.disabled = true;
+      statusBox.dataset.state = 'waiting';
+      statusText.textContent = 'Checking…';
+      details.textContent = urlInput.value;
+
+      try {
+        const response = await fetch(`/api/status?url=${encodeURIComponent(urlInput.value)}`, { cache: 'no-store' });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'The check failed.');
+
+        statusBox.dataset.state = result.active ? 'active' : 'inactive';
+        statusText.textContent = result.active ? 'Website is active' : 'Website is unavailable';
+        details.textContent = `${result.url}${result.statusCode ? ` — HTTP ${result.statusCode}` : ''} — checked ${new Date().toLocaleTimeString()}`;
+
+        if (result.active && !lastActive && 'Notification' in window && Notification.permission === 'granted') {
+          new Notification('Website is active', { body: `${result.url} is available now.` });
+        }
+        lastActive = result.active;
+      } catch (error) {
+        statusBox.dataset.state = 'inactive';
+        statusText.textContent = 'Could not check the website';
+        details.textContent = error.message;
+        lastActive = false;
+      } finally {
+        button.disabled = false;
+        if (monitor.checked) timer = setTimeout(() => checkWebsite(), 30000);
+      }
+    }
+
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      lastActive = false;
+      checkWebsite({ userStarted: true });
+    });
+    monitor.addEventListener('change', () => {
+      clearTimeout(timer);
+      if (monitor.checked) checkWebsite();
+    });
+  </script>
+</body>
+</html>
